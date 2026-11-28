@@ -8,6 +8,8 @@
 //! - Fenster lassen sich an der Titelleiste verschieben. Escape schließt das Menü.
 
 use mod_api::*;
+#[allow(unused_imports)]
+use crate::compat::{InputCompat, InventoryCompat, LevelCompat};
 
 use crate::{MOD_ID, State, UNBOUND};
 

@@ -3,6 +3,7 @@
 //! Sie werden nur über das Klick-Menü geändert, nicht mehr auf der Config-Seite.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use mod_api::*;
 
@@ -15,20 +16,17 @@ pub struct Config {
 }
 
 impl Config {
-    /// Liest die Datei einmal ein (geht nur, solange eine Welt offen ist).
+    /// Liest die Datei einmal ein.
     pub fn ensure_loaded(&mut self, host: &dyn Host) {
         if self.loaded {
             return;
         }
-        let Ok(path) = ConfigPath::new(FILE) else {
-            return;
-        };
-        match host.data_files().read(&path) {
+        match std::fs::read(file_path(host)) {
             Ok(bytes) => {
                 self.values = parse(&String::from_utf8_lossy(&bytes));
                 self.loaded = true;
             }
-            Err(ConfigFileError::NotFound) => self.loaded = true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.loaded = true,
             Err(_) => {}
         }
     }
@@ -56,10 +54,22 @@ impl Config {
     /// Setzt einen Wert und speichert die Datei sofort.
     pub fn set(&mut self, host: &dyn Host, key: &str, value: String) {
         self.values.insert(key.to_owned(), value);
-        if let Ok(path) = ConfigPath::new(FILE) {
-            let _ = host.data_files().write(&path, render(&self.values).as_bytes());
+        let path = file_path(host);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // Erst in eine Nebendatei, dann umbenennen: so bleibt nie eine halbe Datei liegen.
+        let tmp = path.with_extension("txt.tmp");
+        if std::fs::write(&tmp, render(&self.values)).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
         }
     }
+}
+
+/// `<Spielordner>/sunrise-mod-data/sunrise_tweaks/settings.txt`: derselbe Ort wie früher
+/// (`data_files` gibt es im neuen Build nicht mehr, die Mod schreibt die Datei selbst).
+fn file_path(host: &dyn Host) -> PathBuf {
+    host.instance_dir().join("sunrise-mod-data").join(crate::MOD_ID).join(FILE)
 }
 
 fn parse(text: &str) -> BTreeMap<String, String> {

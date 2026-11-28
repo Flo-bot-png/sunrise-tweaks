@@ -12,10 +12,12 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+mod compat;
 mod config;
 mod gui;
 
 use mod_api::*;
+use compat::{InputCompat, InventoryCompat};
 
 const MOD_ID: &str = "sunrise_tweaks";
 
@@ -186,13 +188,18 @@ impl Hooks for Mod {
     }
 
     /// Auf der Config-Seite eine Menü-Taste gewählt: in Steuerung übernehmen.
-    fn setting_changed(&self, host: &mut dyn ClientHost, event: &mut SettingChangedEvent<'_>) {
+    /// Der Hook bekommt nur noch einen lesenden Host: die Taste wird im nächsten Tick gesetzt
+    /// (über `pending_bind`, wie beim Neubelegen im Klick-Menü).
+    fn setting_changed(&self, _: &dyn Host, event: &mut SettingChangedEvent<'_>) {
         if event.key != MENU_KEY {
             return;
         }
-        let choice = host.setting_choice(MENU_KEY).unwrap_or(0) as usize;
+        let SettingValue::Choice(choice) = event.value else {
+            return;
+        };
         if let Some(key) = choice.checked_sub(1).and_then(|i| MENU_KEYS.get(i)) {
-            let _ = host.set_mod_key(MOD_ID, gui::KEY_GUI, key, ClientModifiers::default());
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.pending_bind = Some((gui::KEY_GUI, (*key).to_owned()));
         }
     }
 
@@ -277,28 +284,30 @@ impl Hooks for Mod {
     }
 
     /// Free Look: die Kamera dreht sich mit der Maus, der Spieler schaut weiter geradeaus.
-    fn camera_pose(&self, host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
+    /// (Früher ein Hook `camera_pose`; jetzt die Winkel hier und die Position in `camera_position`.)
+    fn compute_camera_angles(&self, host: &dyn ClientHost, event: &mut ComputeCameraAnglesEvent) {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(look) = &state.freelook else {
+        let Some([yaw, pitch]) = free_look_angles(host, &state) else {
             return;
         };
-        let live = host
-            .local_player()
-            .and_then(|p| p.entity().rotation(host))
-            .unwrap_or(look.player);
-        // Was die Maus seit dem letzten Tick gedreht hat, kommt noch dazu.
-        let yaw = look.camera[0] + (live[0] - look.player[0]);
-        let pitch = (look.camera[1] + (live[1] - look.player[1])).clamp(-90.0, 90.0);
         event.yaw = yaw;
         event.pitch = pitch;
+    }
 
+    /// Free Look mit Abstand: die Kamera kreist um die Augen des Spielers.
+    fn camera_position(&self, host: &dyn ClientHost, event: &mut CameraPositionEvent<'_>) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some([yaw, pitch]) = free_look_angles(host, &state) else {
+            return;
+        };
         let distance = state.cfg.get_f64(FREELOOK_DIST, 4.0).clamp(0.0, 10.0);
         if distance > 0.0 {
             let t = f64::from(event.partial.clamp(0.0, 1.0));
             let [a, b] = state.eye;
             let pivot = [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
             let dir = look_dir(yaw, pitch);
-            *event.position = [0, 1, 2].map(|i| pivot[i] - dir[i] * distance);
+            let at = [0, 1, 2].map(|i| pivot[i] - dir[i] * distance);
+            event.position.set(at.map(Some));
         }
     }
 
@@ -318,10 +327,8 @@ impl Hooks for Mod {
     }
 
     /// Light Overlay: die gefundenen Stellen als flache Vierecke auf den Boden zeichnen.
-    fn render_level_stage(&self, _: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
-        if event.stage != RenderLevelStage::AfterTranslucentBlocks {
-            return;
-        }
+    /// (Früher in `render_level_stage`, das im neuen Build nicht mehr direkt zeichnen kann.)
+    fn submit_custom_geometry(&self, _: &dyn ClientHost, event: &mut SubmitCustomGeometryEvent<'_>) {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !state.cfg.get_bool(LIGHT_ON, false) || state.light_spots.is_empty() {
             return;
@@ -352,19 +359,19 @@ impl Hooks for Mod {
         fog.environmental_end = fog.render_distance_end;
     }
 
-    /// Kleiner Hinweis oben links, solange der Autoclicker läuft.
-    fn gui_render_post(&self, _: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+    /// Kleiner Hinweis oben links, solange der Autoclicker läuft (nicht mit F1).
+    fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if event.gui_hidden || !state.clicker_on || !state.cfg.get_bool(OVERLAY_CLICKER, true) {
+        if host.hud_mode() != HudMode::AllVisible || !state.clicker_on || !state.cfg.get_bool(OVERLAY_CLICKER, true) {
             return;
         }
         let label = match state.cfg.get_usize(CLICKER_BUTTON, 0) {
             1 => "Autoclicker: Right",
             _ => "Autoclicker: Left",
         };
-        let width = event.batch.text_width(label);
-        event.batch.fill([2.0, 2.0, width + 6.0, 12.0], 0x8000_0000);
-        event.batch.text(label, [5.0, 4.0], 0xFFB0_8CFF, true);
+        let width = event.draw.text_width(label);
+        event.draw.fill([2.0, 2.0, width + 6.0, 12.0], 0x8000_0000);
+        event.draw.text(label, [5.0, 4.0], 0xFFB0_8CFF, true);
     }
 
     // ---------- Klick-Menü: zeichnen und Eingaben (nur wenn es unser Menü ist)
@@ -551,6 +558,19 @@ fn client_eye(client: &dyn ClientHost) -> Option<[f64; 3]> {
 fn look_dir(yaw: f32, pitch: f32) -> [f64; 3] {
     let (yaw, pitch) = (f64::from(yaw).to_radians(), f64::from(pitch).to_radians());
     [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()]
+}
+
+/// Free Look: Yaw/Pitch der Kamera in diesem Bild, `None`, wenn Free Look aus ist.
+fn free_look_angles(host: &dyn ClientHost, state: &State) -> Option<[f32; 2]> {
+    let look = state.freelook.as_ref()?;
+    let live = host
+        .local_player()
+        .and_then(|p| p.entity().rotation(host))
+        .unwrap_or(look.player);
+    // Was die Maus seit dem letzten Tick gedreht hat, kommt noch dazu.
+    let yaw = look.camera[0] + (live[0] - look.player[0]);
+    let pitch = (look.camera[1] + (live[1] - look.player[1])).clamp(-90.0, 90.0);
+    Some([yaw, pitch])
 }
 
 /// Jeden Tick: Free Look an/aus und die Mausdrehung vom Spieler auf die Kamera umlegen.
@@ -764,7 +784,7 @@ fn best_food_slot(client: &dyn ClientHost, avoid_bad: bool) -> Option<u8> {
         let Some(food) = component(host, &stack, "minecraft:food") else {
             continue;
         };
-        if avoid_bad && BAD_FOOD.contains(&stack.item().id(host).as_str()) {
+        if avoid_bad && BAD_FOOD.contains(&compat::item_id(host, stack.item())) {
             continue;
         }
         let nutrition = food.get("nutrition").and_then(number).unwrap_or(0.0);
@@ -784,9 +804,7 @@ fn auto_tool(host: &mut dyn ClientHost, state: &mut State) {
         state.previous_slot = None;
         return;
     }
-    let attacking = host
-        .mapping_state("key.attack")
-        .is_some_and(|(down, _)| down);
+    let attacking = host.mapping_is_down("key.attack");
     let block = match host.crosshair_target() {
         Some(CrosshairTarget::Block { state: block, .. }) if attacking => Some(block),
         _ => None,
