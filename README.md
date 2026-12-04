@@ -13,10 +13,10 @@ Press **Right Shift** to open the menu. It has one panel per category:
 
 **Overlays**
 - **Light Overlay:** marks spots where mobs can spawn. Red means always, yellow means only at night.
-- **Fullbright:** everything is bright, even in caves and at night.
-- **No Darkness:** no dimming and no fog from the Darkness effect (Warden).
-- **No Pumpkin:** no pumpkin blur while you wear a carved pumpkin.
-- **Weather:** your own weather (clear, rain or thunder). Only you see it; the world keeps its real weather.
+- **Fullbright:** paused on Sunrise 814d486 (the game no longer lets mods change it); back when it does.
+- **No Darkness:** no fog from the Darkness effect (its dimming is paused on Sunrise 814d486).
+- **No Pumpkin:** paused on Sunrise 814d486.
+- **Weather:** paused on Sunrise 814d486.
 
 **Automation**
 - **Auto Tool:** switches to the fastest fitting tool while you mine. It can switch back afterwards and spare tools that are almost broken.

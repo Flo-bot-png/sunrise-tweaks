@@ -386,7 +386,7 @@ impl Hooks for Mod {
 
     fn screen_mouse_button_pressed_pre(
         &self,
-        host: &dyn ClientHost,
+        host: &mut dyn ClientHost,
         event: &mut ScreenMouseButtonPressedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
@@ -399,7 +399,7 @@ impl Hooks for Mod {
 
     fn screen_mouse_button_released_pre(
         &self,
-        host: &dyn ClientHost,
+        host: &mut dyn ClientHost,
         _: &mut ScreenMouseButtonReleasedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
@@ -412,7 +412,7 @@ impl Hooks for Mod {
 
     fn screen_mouse_dragged_pre(
         &self,
-        host: &dyn ClientHost,
+        host: &mut dyn ClientHost,
         event: &mut ScreenMouseDraggedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
@@ -425,7 +425,7 @@ impl Hooks for Mod {
 
     fn screen_mouse_scrolled_pre(
         &self,
-        host: &dyn ClientHost,
+        host: &mut dyn ClientHost,
         event: &mut ScreenMouseScrolledPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
@@ -439,7 +439,7 @@ impl Hooks for Mod {
     /// Taste neu belegen: die nächste gedrückte Taste wird die neue Taste.
     fn screen_key_pressed_pre(
         &self,
-        host: &dyn ClientHost,
+        host: &mut dyn ClientHost,
         event: &mut ScreenKeyPressedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
