@@ -203,6 +203,23 @@ pub static CATEGORIES: [Category; 4] = [
                 enable: Enable::Setting(crate::BRIDGE_ON, false),
                 opts: &[Opt::Bind { id: crate::KEY_BRIDGE }],
             },
+            Module {
+                name: "Auto Log",
+                desc: "Logs you out of the server when your health drops to the set number of hearts.",
+                enable: Enable::Setting(crate::AUTOLOG_ON, false),
+                opts: &[
+                    Opt::Range {
+                        key: crate::AUTOLOG_HEARTS,
+                        label: "Log out at hearts",
+                        min: 0.5,
+                        max: 9.5,
+                        step: 0.5,
+                        default: 4.0,
+                    },
+                    Opt::Toggle { key: crate::AUTOLOG_OFF_AFTER, label: "Turn off after", default: true },
+                    Opt::Bind { id: crate::KEY_AUTOLOG },
+                ],
+            },
         ],
     },
 ];

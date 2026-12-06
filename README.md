@@ -21,11 +21,12 @@ Press **Right Shift** to open the menu. It has one panel per category:
 **Automation**
 - **Auto Tool:** switches to the fastest fitting tool while you mine. It can switch back afterwards and spare tools that are almost broken.
 - **Autoclicker:** clicks for you, left or right, at a set CPS or whenever the attack cooldown is full. An optional HUD shows when it runs.
-- **Auto Eat:** eats the best food from your hotbar when you get hungry. It skips food that poisons you.
+- **Auto Eat:** eats the best food from your hotbar when you get hungry. It skips food that poisons you, and waits while your crosshair is on a door, chest or animal, so it doesn't open or feed it instead.
 
 **Conveniences**
 - **Free Look:** hold a key to look around freely while you keep walking straight, in third person or first person.
 - **Easy Bridge:** look down and hold right-click with a block. The block goes in front of you, like in Bedrock.
+- **Auto Log:** leaves the server when your health drops to a set number of hearts (default 4). By default it then turns itself off, so you aren't thrown out again right after you rejoin.
 
 All modules use the game's normal keys and inputs. Some servers don't allow automation such as autoclickers, so check a server's rules before you use them there.
 

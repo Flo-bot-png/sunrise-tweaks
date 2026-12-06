@@ -44,6 +44,9 @@ const FREELOOK_ON: &str = "freelook.enabled";
 const FREELOOK_MODE: &str = "freelook.mode";
 const FREELOOK_DIST: &str = "freelook.distance";
 const BRIDGE_ON: &str = "easybridge.enabled";
+const AUTOLOG_ON: &str = "autolog.enabled";
+const AUTOLOG_HEARTS: &str = "autolog.hearts";
+const AUTOLOG_OFF_AFTER: &str = "autolog.off_after";
 
 // Die einzige Einstellung auf der Config-Seite im Mod-Menü: die Menü-Taste.
 const MENU_KEY: &str = "menu_key";
@@ -67,6 +70,7 @@ const KEY_WEATHER: &str = "toggle_weather";
 const KEY_AUTOEAT: &str = "toggle_autoeat";
 const KEY_FREELOOK: &str = "freelook";
 const KEY_BRIDGE: &str = "toggle_easybridge";
+const KEY_AUTOLOG: &str = "toggle_autolog";
 
 // ---------------------------------------------------------------- Für die Eingriffe ins Spiel
 // Die Helfer in `src/mixins/` laufen im Code des Spiels und fragen hier, ob ihr Modul an ist.
@@ -131,6 +135,8 @@ struct State {
     light_age: u32,
     /// Auto Eat: gerade am Essen (Slot vorher, Ticks seit dem Start, Hunger beim Start).
     eating: Option<Eating>,
+    /// Auto Eat: nach einem Versuch, bei dem das Essen nicht anfing, so viele Ticks warten.
+    eat_wait: u32,
     /// Free Look: gerade aktiv?
     freelook: Option<FreeLook>,
     /// Free Look „Umschalten“: per Taste an?
@@ -168,6 +174,7 @@ impl Hooks for Mod {
             (KEY_AUTOEAT, UNBOUND, "key.sunrise_tweaks.toggle_autoeat", "automation"),
             (KEY_FREELOOK, "key.keyboard.left.alt", "key.sunrise_tweaks.freelook", "conveniences"),
             (KEY_BRIDGE, UNBOUND, "key.sunrise_tweaks.toggle_easybridge", "conveniences"),
+            (KEY_AUTOLOG, UNBOUND, "key.sunrise_tweaks.toggle_autolog", "conveniences"),
         ];
         for (id, key, label, category) in keys {
             r.register_key_mapping(
@@ -207,6 +214,10 @@ impl Hooks for Mod {
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.cfg.ensure_loaded(&*host);
+        // Zuerst: bei zu wenig Leben ausloggen (vor allem anderen).
+        if auto_log(host, &mut state) {
+            return;
+        }
         auto_tool(host, &mut state);
         auto_eat(host, &mut state);
         free_look_tick(host, &mut state);
@@ -247,6 +258,7 @@ impl Hooks for Mod {
             (KEY_PUMPKIN, NO_PUMPKIN, false, "No Pumpkin Overlay"),
             (KEY_WEATHER, WEATHER_ON, false, "Weather Changer"),
             (KEY_AUTOEAT, AUTOEAT_ON, false, "Auto Eat"),
+            (KEY_AUTOLOG, AUTOLOG_ON, false, "Auto Log"),
             (KEY_BRIDGE, BRIDGE_ON, false, "Easy Bridge"),
         ] {
             while host.consume_click(MOD_ID, id) {
@@ -703,6 +715,37 @@ fn held_stack(client: &dyn ClientHost) -> Option<ItemStack> {
         .map(|(_, stack)| stack)
 }
 
+// ---------------------------------------------------------------- Auto Log
+
+/// Soll bei diesem Leben ausgeloggt werden? (Leben in halben Herzen, 0 = tot: dann nicht mehr.)
+fn autolog_due(health: f32, hearts: f64) -> bool {
+    health > 0.0 && f64::from(health) <= hearts * 2.0
+}
+
+/// Auto Log: fällt dein Leben auf die eingestellten Herzen oder darunter, sofort vom Server
+/// trennen. Danach (Standard) schaltet sich das Modul aus, damit du nach dem Einloggen nicht
+/// gleich wieder rausfliegst. `true`: hat gerade ausgeloggt.
+fn auto_log(host: &mut dyn ClientHost, state: &mut State) -> bool {
+    if !state.cfg.get_bool(AUTOLOG_ON, false) {
+        return false;
+    }
+    let health = {
+        let client: &dyn ClientHost = &*host;
+        let h: &dyn Host = client;
+        client.local_player().and_then(|p| LivingRef::new(p.entity()).health(h))
+    };
+    let hearts = state.cfg.get_f64(AUTOLOG_HEARTS, 4.0);
+    let Some(health) = health.filter(|hp| autolog_due(*hp, hearts)) else {
+        return false;
+    };
+    if state.cfg.get_bool(AUTOLOG_OFF_AFTER, true) {
+        state.cfg.set(&*host, AUTOLOG_ON, "false".to_owned());
+    }
+    let line = format!("Auto Log logged you out at {:.1} hearts (limit {hearts:.1})", health / 2.0);
+    let _ = host.disconnect(Some(Text::literal(line)));
+    true
+}
+
 // ---------------------------------------------------------------- Auto Eat
 
 /// Essen, das man nicht automatisch essen will (Vergiftung, Hunger-Effekt, Teleport).
@@ -734,6 +777,10 @@ fn auto_eat(host: &mut dyn ClientHost, state: &mut State) {
         let stopped = eating.ticks > 5 && host.local_item_use().is_none();
         if !on || ate || stopped || eating.ticks > EAT_TIMEOUT {
             let previous = eating.previous_slot;
+            // Fing gar nicht an (z. B. vom Server abgelehnt): nicht jeden Tick neu rechtsklicken.
+            if stopped && !ate {
+                state.eat_wait = EAT_RETRY;
+            }
             state.eating = None;
             let still_held = host.mapping_physical_down("key.use") == Ok(Some(true));
             let _ = host.set_mapping_down("key.use", still_held);
@@ -746,11 +793,20 @@ fn auto_eat(host: &mut dyn ClientHost, state: &mut State) {
         return;
     }
 
+    if state.eat_wait > 0 {
+        state.eat_wait -= 1;
+        return;
+    }
     let Some(level) = food else {
         return;
     };
     let hunger = state.cfg.get_f64(AUTOEAT_HUNGER, 14.0).clamp(1.0, 19.0) as i32;
     if !on || level > hunger || host.local_item_use().is_some() {
+        return;
+    }
+    // Rechtsklick auf eine Tür, Kiste, ein Tor oder ein Tier würde das benutzen (oder das Tier
+    // füttern) statt zu essen: warten, bis das Fadenkreuz woanders ist.
+    if use_hits_something(&*host) {
         return;
     }
     let avoid_bad = state.cfg.get_bool(AUTOEAT_SAFE, true);
@@ -770,6 +826,43 @@ fn auto_eat(host: &mut dyn ClientHost, state: &mut State) {
         ticks: 0,
         start_food: level,
     });
+}
+
+/// Nach einem fehlgeschlagenen Essversuch so lange warten (1 s).
+const EAT_RETRY: u32 = 20;
+
+/// Würde ein Rechtsklick gerade etwas anderes tun als essen?
+fn use_hits_something(client: &dyn ClientHost) -> bool {
+    let host: &dyn Host = client;
+    match client.crosshair_target() {
+        Some(CrosshairTarget::Entity { .. }) => true,
+        Some(CrosshairTarget::Block { state, .. }) => {
+            let full = host.block_state_string(state).unwrap_or_default();
+            usable_block(full.split('[').next().unwrap_or_default())
+        }
+        _ => false,
+    }
+}
+
+/// Blöcke, die auf Rechtsklick (mit Essen in der Hand) selbst etwas tun.
+fn usable_block(id: &str) -> bool {
+    let id = id.strip_prefix("minecraft:").unwrap_or(id);
+    const ENDS: [&str; 12] = [
+        "_door", "_trapdoor", "_fence_gate", "_button", "_bed", "_shulker_box", "_sign", "_hanging_sign",
+        "anvil", "cauldron", "campfire", "_table",
+    ];
+    const EXACT: [&str; 37] = [
+        "lever", "chest", "trapped_chest", "ender_chest", "barrel", "furnace", "blast_furnace", "smoker",
+        "brewing_stand", "hopper", "dropper", "dispenser", "crafter", "loom", "grindstone", "stonecutter",
+        "lectern", "bell", "note_block", "repeater", "comparator", "daylight_detector", "cake", "composter",
+        "beacon", "jukebox", "respawn_anchor", "flower_pot", "chiseled_bookshelf", "decorated_pot",
+        "sweet_berry_bush", "cave_vines", "cave_vines_plant", "command_block", "structure_block", "jigsaw",
+        "vault",
+    ];
+    if id.starts_with("iron_") && (id.ends_with("_door") || id.ends_with("_trapdoor")) {
+        return false;
+    }
+    id.starts_with("potted_") || id.ends_with("candle_cake") || EXACT.contains(&id) || ENDS.iter().any(|e| id.ends_with(e))
 }
 
 /// Der Hotbar-Slot mit dem nahrhaftesten Essen.
@@ -1008,6 +1101,27 @@ fn clicks_this_tick(pending: &mut u32, cps: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autolog_triggers_at_or_below_limit_only() {
+        assert!(autolog_due(8.0, 4.0));
+        assert!(autolog_due(3.0, 4.0));
+        assert!(!autolog_due(8.5, 4.0));
+        assert!(!autolog_due(0.0, 4.0));
+        assert!(autolog_due(1.0, 0.5));
+    }
+
+    #[test]
+    fn auto_eat_waits_on_usable_blocks_only() {
+        for id in ["minecraft:oak_door", "minecraft:spruce_fence_gate", "minecraft:chest", "minecraft:crafting_table",
+            "minecraft:red_bed", "minecraft:potted_poppy", "minecraft:lever", "minecraft:barrel"] {
+            assert!(usable_block(id), "{id}");
+        }
+        for id in ["minecraft:mycelium", "minecraft:dirt_path", "minecraft:iron_door", "minecraft:oak_log",
+            "minecraft:stone", "minecraft:oak_fence", "minecraft:grass_block"] {
+            assert!(!usable_block(id), "{id}");
+        }
+    }
 
     #[test]
     fn every_cps_setting_gives_exactly_that_many_clicks() {
