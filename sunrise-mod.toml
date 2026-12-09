@@ -1,6 +1,6 @@
 id = "sunrise_tweaks"
 name = "Sunrise Tweaks"
-version = "0.1.5"
+version = "0.2.0"
 description = "A click menu of client tweaks and helper bots: Fullbright, Zoom, Freecam, Inventory Tweaks, Macros, Fast Use, Auto Eat, Legit Mine, Tree Farm, Villager Trader and more."
 authors = ["Galaxis_Boarder"]
 license = "MIT"
