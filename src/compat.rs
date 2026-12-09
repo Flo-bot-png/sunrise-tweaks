@@ -1,5 +1,3 @@
-// Teile davon braucht nur die Entwicklungs-Fassung (Legit Mine, Auto Mend).
-#![allow(dead_code)]
 //! Brücke zur neuen Schnittstelle (Build ba1f24e): Tasten und Inventar gehen dort über Handles
 //! (`vanilla_key_mapping`, `mod_key_mapping`, `PlayerRef::with_inventory`). Diese Helfer bieten die
 //! alten Aufrufe mit demselben Verhalten an, damit die Module unverändert bleiben.
@@ -165,5 +163,20 @@ impl LevelCompat for LevelRef {
             std::ops::ControlFlow::Continue(())
         })?;
         Some(boxes)
+    }
+}
+
+/// `LevelRef::clip` as it was before build 814d486: the hit, or nothing (a miss, or a ray into unloaded chunks).
+/// Block shapes are read with the empty collision context, as the old call did.
+pub trait ClipCompat {
+    fn clip_old(self, host: &dyn Host, from: [f64; 3], to: [f64; 3], block: ClipBlock, fluid: ClipFluid) -> Option<ClipHit>;
+}
+
+impl ClipCompat for LevelRef {
+    fn clip_old(self, host: &dyn Host, from: [f64; 3], to: [f64; 3], block: ClipBlock, fluid: ClipFluid) -> Option<ClipHit> {
+        match self.clip(host, from, to, block, fluid, CollisionContext::Empty) {
+            Ok(ClipOutcome::Hit(hit)) => Some(hit),
+            _ => None,
+        }
     }
 }

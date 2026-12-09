@@ -1,14 +1,14 @@
-fn no_pumpkin(
-    width: i32,
-    height: i32,
-    overlays: &hud_overlays::CameraOverlays,
-    scope: &mut f32,
-    operation: impl FnOnce(i32, i32, &hud_overlays::CameraOverlays, &mut f32) -> Vec<sunrise_client::hud_layout::GuiDraw>,
-) -> Vec<sunrise_client::hud_layout::GuiDraw> {
+fn no_pumpkin(input: &ScreenInputs, value: Vec<ScreenQuad>) -> Vec<ScreenQuad> {
     if !::mod_sunrise_tweaks::no_pumpkin() {
-        return operation(width, height, overlays, scope);
+        return value;
     }
-    let mut without = overlays.clone();
-    without.equipment.retain(|texture| !texture.contains("pumpkinblur"));
-    operation(width, height, &without, scope)
+    // Die Kürbis-Ansicht hat im GUI-Atlas ihre eigene Stelle: genau die Vierecke, die von dort
+    // zeichnen, fallen weg. Ohne Kürbis-Bild im Atlas bleibt alles, wie es ist.
+    let Some(r) = input.sprites.get("misc/pumpkinblur") else {
+        return value;
+    };
+    let rect = [r.u0, r.v0, r.u1, r.v1];
+    let mut value = value;
+    value.retain(|quad| quad.vertices[0].rect != rect);
+    value
 }

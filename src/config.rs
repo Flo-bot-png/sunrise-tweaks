@@ -39,6 +39,11 @@ impl Config {
         }
     }
 
+    /// Ein Text-Wert (z. B. eine Position „x y z“); `None`, wenn er fehlt.
+    pub fn get_str(&self, key: &str) -> Option<&str> {
+        self.values.get(key).map(String::as_str)
+    }
+
     pub fn get_usize(&self, key: &str, default: usize) -> usize {
         self.values.get(key).and_then(|v| v.parse().ok()).unwrap_or(default)
     }
@@ -49,6 +54,11 @@ impl Config {
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| v.is_finite())
             .unwrap_or(default)
+    }
+
+    /// Alle gespeicherten Werte, nach Schlüssel sortiert.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.values.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     /// Setzt einen Wert und speichert die Datei sofort.
